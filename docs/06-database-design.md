@@ -46,8 +46,11 @@ Better Auth adapter/plugin collections such as identity, session, account, verif
 - **Confirmed:** Menu items are embedded inside `packages`; no separate `menuItems` collection is defined.
 - **Technical Recommendation:** Payment attempts are the transaction records for MVP; no separate generic `payments` or `transactions` collection is introduced.
 - **Confirmed/PENDING:** `Refunded` is a supported payment-attempt status for tracking/display where applicable, but no refund workflow is confirmed.
-- **PENDING:** Package visibility/activation/booking-availability fields and values are not defined here because SRS 8.11 remains unresolved.
-- **Out of MVP scope:** No wishlist, event calendar, email/SMS notification, PDF quotation, negotiation, partial payment, or advance/down-payment collections are introduced.
+- **Confirmed/PENDING:** Package state is split into Catering Manager-controlled `availabilityStatus` and Admin-controlled `visibility`; allowed values, transitions, and exact listing/detail/booking effects remain PENDING under SRS 8.11.
+- **Confirmed/PENDING:** Admin issue/fraud handling is a required responsibility, but no report collection, status model, workflow, or resolution rule is defined.
+- **Conditional/PENDING:** Testimonials are conditional ("if available"). A `reviews` document is customer feedback and MUST NOT automatically become a public testimonial; no testimonial collection or publication flag is added.
+- **Source-optional / excluded from MVP unless separately approved:** PDF quotation generation (A L601), email notifications (A L602), wishlist (A L603), and event calendar (A L604). No collections or fields are added for these features.
+- **Out of MVP scope (confirmed):** SMS notifications, negotiation, partial payment, advance/down-payment, and any quotation workflow or artifact beyond the unresolved terminology note in Section 13.
 
 ## 4. Relationship Overview
 
@@ -77,7 +80,7 @@ erDiagram
         String email UK "Unique normalized email"
         String name
         String role "Customer, Catering Manager, or Admin"
-        Boolean managerActive "PENDING exact session and authorization effects"
+        Boolean managerActive "Optional / reserved; PENDING storage, session, authorization, and deactivation semantics"
         Embedded profile
         Embedded businessProfile
         Embedded roleAudit
@@ -108,6 +111,8 @@ erDiagram
         Int32 minimumGuestCount
         Embedded menuItems "Embedded menu item documents; not a collection"
         Boolean isFeatured
+        String availabilityStatus "PENDING values; Catering Manager-controlled"
+        String visibility "PENDING values; Admin-controlled"
     }
 
     bookings {
@@ -117,7 +122,7 @@ erDiagram
         ObjectId managerId FK
         ObjectId packageId FK
         Embedded pricingSnapshot "Immutable price, guest count, total, currency, calculatedAt"
-        Embedded event
+        Embedded event "Includes required non-empty event.eventType; no enum defined"
         String bookingStatus
         String eventProgress
         String bookingPaymentOutcome
@@ -192,10 +197,10 @@ erDiagram
 
 - **Collection meanings:** `users` stores application profile and current role data aligned with Better Auth identity. `managerAccessRequests` records Customer requests for Manager access. `categories` holds Admin-managed package taxonomy. `packages` holds manager-owned fixed-price packages and embedded menus. `bookings` stores booking requests, status/progress, and immutable historical snapshots. `paymentAttempts` stores one record per payment initiation. `reviews` stores one review per eligible completed booking. `notifications` stores customer in-app notification history.
 - **Referenced relationships:** MongoDB `ObjectId` references are represented by `users.userId` relationships through `managerAccessRequests.userId` and optional `review.decidedBy`; `packages.managerId` and `packages.categoryId`; `bookings.customerId`, `bookings.managerId`, and `bookings.packageId`; `paymentAttempts.bookingId`, `paymentAttempts.customerId`, and `paymentAttempts.managerId`; `bookings.verifiedPayment.paymentAttemptId`; `reviews.bookingId`, `reviews.customerId`, and optional `reviews.packageId`/`reviews.managerId`; and `notifications.customerId` with optional `notifications.context.bookingId`/`notifications.context.paymentAttemptId`. These are application references supported by documented indexes; they are not presented as SQL foreign keys.
-- **Embedded data:** `packages.menuItems[]` is embedded and is not a separate entity. Other embedded structures shown are `users.profile`, `users.businessProfile`, `users.roleAudit`, `managerAccessRequests.review`, `managerAccessRequests.extraFields`, the `bookings` snapshots and histories, `paymentAttempts.verification`/`verificationEvents`, and `notifications.context`. Booking pricing, package/menu/business, customer, and event data embedded on a booking are not separate collections.
+- **Embedded data:** `packages.menuItems[]` is embedded and is not a separate entity. Other embedded structures shown are `users.profile`, `users.businessProfile`, `users.roleAudit`, `managerAccessRequests.review`, `managerAccessRequests.extraFields`, the `bookings` snapshots and histories, `paymentAttempts.verification`/`verificationEvents`, and `notifications.context`. Booking pricing, package/menu/business, customer, and event data (including required `event.eventType`) embedded on a booking are not separate collections.
 - **Booking snapshots:** Package prices, menus, and business details can change after a booking is created. The immutable `pricingSnapshot` and `packageSnapshot` preserve the booking-time price, guest count, backend-calculated total, and display details so later package changes or deletion safeguards cannot alter the payable amount or historical booking evidence.
 - **Separate payment attempts:** Each initiation creates a distinct `paymentAttempts` record with a unique backend internal transaction ID. Attempt statuses, failures, retries, and idempotency records remain separate from the booking's overall `bookingPaymentOutcome`, which changes to `Paid` only after backend verification.
-- **PENDING items:** The Better Auth identity-to-application-user `1:1` relationship is a recommended integration boundary only; exact internal collection and field names are PENDING and are not modeled here. `managerAccessRequests.extraFields` and `review.note` criteria remain PENDING. No package visibility/activation, refund, review moderation/visibility, or confirmed-booking exception relationship is added. Exact Stripe identifier naming and webhook response shape remain PENDING. The optional review and notification context references shown above are documented optional references, not new business rules.
+- **PENDING items:** The Better Auth identity-to-application-user `1:1` relationship is a recommended integration boundary only; exact internal collection and field names are PENDING and are not modeled here. `managerAccessRequests.extraFields` and `review.note` criteria remain PENDING. No package `availabilityStatus`/`visibility` values, issue/fraud report relationship, refund workflow, public testimonial relationship, review moderation/visibility, or confirmed-booking exception relationship is added. Exact Stripe identifier naming and webhook response shape remain PENDING. The optional review and notification context references shown above are documented optional references, not new business rules.
 
 ## 5. Common Conventions
 
@@ -215,13 +220,17 @@ erDiagram
 
 | Field | Confirmed Values | Notes |
 |---|---|---|
-| `users.role` | `Customer`, `Catering Manager`, `Admin` | Guest is unauthenticated and is not a stored registered role. Exact internal role constants are implementation details. |
-| `bookings.bookingStatus` | `Pending`, `Confirmed`, `Rejected`, `Cancelled` | Separate from event progress and payment outcome. |
+| `users.role` | `Customer`, `Catering Manager`, `Admin` | Guest is unauthenticated and is not a stored registered role. Exact internal role constants are implementation details. Role changes are Admin-only; exact promotion and audit details are PENDING. |
+| `packages.availabilityStatus` | PENDING | Catering Manager-controlled package state for that Manager's own packages. No values or transitions are confirmed. |
+| `packages.visibility` | PENDING | Admin-controlled package state across the platform. No values or transitions are confirmed. |
+| `bookings.bookingStatus` | `Pending`, `Confirmed`, `Rejected`, `Cancelled` | Separate from event progress and payment outcome. Completion is recorded in `eventProgress`; `bookingStatus` remains `Confirmed` after service completion. |
 | `bookings.eventProgress` | `Not Applicable`, `Not Started`, `Preparation`, `In Progress`, `Completed` | Normal MVP progression: `Not Started -> Preparation -> In Progress -> Completed`. No skip/reverse/exception transitions are confirmed. |
-| `paymentAttempts.attemptStatus` | `Pending`, `Paid`, `Failed`, `Refunded` | `Paid` only after backend verification. `Refunded` is tracking/display only until workflow is confirmed. |
+| `paymentAttempts.attemptStatus` | `Pending`, `Paid`, `Failed`, `Refunded` | `Paid` only after backend verification. `Refunded` is tracking/display only until workflow is confirmed; refunded views are required where applicable. |
 | `bookings.bookingPaymentOutcome` | `Awaiting Payment`, `Paid` | Derived from verified successful payment attempts. `Failed` is attempt-level only and is not a terminal booking outcome. |
 | `notifications.readState` | `Unread`, `Read` | New notifications start `Unread`. |
 | `managerAccessRequests.status` | `Pending`, `Approved`, `Rejected` | Approval must be an Admin-controlled action. |
+
+**Canonical terminology note:** Source requirement wording that describes a booking as being marked `Completed` is represented in this design by `eventProgress = Completed`; `bookingStatus` remains `Confirmed`. No literal `Completed` `bookingStatus` value is added.
 
 ## 6. Detailed Collection Designs
 
@@ -236,7 +245,7 @@ erDiagram
 | `_id` | `ObjectId` | Required | Canonical application user identifier; should align with the Better Auth user identity where supported. | Technical Recommendation |
 | `email` | `String` | Required | Unique, normalized lowercase address. Uniqueness is confirmed. Better Auth may also enforce this. | FR-AUTH-001; Confirmed |
 | `name` | `String` | Required | Non-empty display/user name. | FR-AUTH-001; Confirmed |
-| `role` | `String` enum | Required | One of `Customer`, `Catering Manager`, `Admin`. Default for every new account is `Customer`, including Google sign-up. | BR-AUTH-001/002; Confirmed |
+| `role` | `String` enum | Required | One of `Customer`, `Catering Manager`, `Admin`. Default for every new account is `Customer`, including Google sign-up. Role changes are Admin-only; exact promotion rules and audit details are PENDING. | BR-AUTH-001/002; A L375; Confirmed / PENDING details |
 | `profile` | Embedded document | Optional | Application profile fields such as contact information and profile image URL; exact field set is an implementation mapping of confirmed profile requirements. | FR-CUS-009, FR-MGR-013; Technical Recommendation |
 | `profile.contactNumber` | `String` | Optional | Validated before storage when supplied. | Technical Recommendation |
 | `profile.address` | `String` | Optional | User/profile address where supplied. | Technical Recommendation |
@@ -247,8 +256,8 @@ erDiagram
 | `businessProfile.contactNumber` | `String` | Conditional | Manager business contact number. | FR-MGR-013; Confirmed need |
 | `businessProfile.address` | `String` | Conditional | Manager business address. | FR-MGR-013; Confirmed need |
 | `businessProfile.imageUrl` | `String` | Conditional | Business image URL/reference. | FR-MGR-013; Confirmed need |
-| `managerActive` | `Boolean` | Optional | Supports Admin activate/deactivate manager-account management. Exact authorization/session effects remain PENDING. | FR-ADM-002; PENDING details |
-| `roleAudit` | Embedded document | Optional | Stores last role change metadata; supports NFR auditability. | Technical Recommendation |
+| `managerActive` | `Boolean` | Optional / reserved | Reserved for Admin activation/deactivation of `Catering Manager` accounts; Admin activation/deactivation is a confirmed responsibility and remains Admin-only. Exact storage semantics, session effects, authorization effects, and deactivation behavior (including dashboard/package/booking/display effects) remain PENDING. | FR-ADM-002; A L369; Confirmed responsibility / PENDING details |
+| `roleAudit` | Embedded document | Optional | Reserved for Admin role-change audit metadata; supports NFR auditability. Exact fields and retention are PENDING. | NFR auditability; Technical Recommendation / PENDING details |
 | `createdAt` / `updatedAt` | `Date` | Required | Creation/update timestamps. | Technical Recommendation |
 
 **Validation and integrity notes**
@@ -256,8 +265,9 @@ erDiagram
 - **Confirmed:** Only three registered roles exist; Guest is not a stored role.
 - **Confirmed:** New accounts default to `Customer`; no self-service assignment of `Catering Manager` or `Admin`.
 - **Confirmed:** Express loads the current role from MongoDB; JWT role claims must not be the sole authorization source.
+- **Confirmed/PENDING:** Only an Admin may change roles or activate/deactivate manager accounts. Admin activation/deactivation is a confirmed responsibility, but exact storage semantics, session effects, authorization effects, and deactivation behavior remain PENDING.
 - **Technical Recommendation:** Do not store password hashes, OAuth tokens, or session tokens in this application document; leave them to Better Auth-managed collections.
-- **PENDING:** Exact Better Auth adapter field names, user collection naming, social-account linking shape, and `managerActive` semantics must be verified/approved.
+- **PENDING:** Exact Better Auth adapter field names, user collection naming, social-account linking shape, and `managerActive` storage semantics and behavior must be verified/approved.
 
 ---
 
@@ -337,15 +347,17 @@ erDiagram
 | `menuItems[].imageUrl` | `String` | Optional | Menu item image if available. | FR-PUB-006, FR-MGR-003; Confirmed need |
 | `additionalInformation` | `String` | Optional | Additional package information. | FR-PUB-006, FR-MGR-002; Confirmed need |
 | `isFeatured` | `Boolean` | Optional | Supports backend-sourced featured packages. Default `false` is a technical recommendation. | FR-PUB-003; Confirmed need / PENDING authority |
-| `visibilityOrAvailability` | Not defined | PENDING | Do not implement values or transitions until SRS 8.11 is resolved. | SRS 8.11; PENDING |
+| `availabilityStatus` | Not defined | PENDING / reserved | Catering Manager-controlled package availability status for that Manager's own packages. Required concept from source requirement wording, but allowed values, transitions, listing/detail effects, and booking-availability effects remain PENDING. Do not invent values. | A L306; SRS 8.11; Confirmed concept / PENDING values |
+| `visibility` | Not defined | PENDING / reserved | Admin-controlled package visibility across the platform. Required concept from source requirement wording, but allowed values, transitions, and public-listing/detail effects remain PENDING. Do not invent values. | A L386; SRS 8.11; Confirmed concept / PENDING values |
 | `createdAt` / `updatedAt` | `Date` | Required | Audit timestamps. | Technical Recommendation |
 
 **Validation and integrity notes**
 
 - **Confirmed:** Menu items are part of the package record.
 - **Confirmed:** Managers update only their own packages.
+- **Confirmed:** `availabilityStatus` is managed by a Catering Manager only for own packages; `visibility` is managed by Admin platform-wide.
 - **Confirmed:** Package price changes apply to future bookings only; existing booking snapshots must not change.
-- **PENDING:** Public listing, detail visibility, booking availability, activation states, and who may change them.
+- **PENDING:** Allowed values, transitions, and exact effects of `availabilityStatus` and `visibility`; no public listing, detail visibility, booking availability, activation state, or cross-role control policy is confirmed.
 - **Technical Recommendation:** Preserve `menuItemId` values during package edits where possible so historical references remain stable.
 
 ---
@@ -370,6 +382,7 @@ erDiagram
 | `pricingSnapshot.currency` | `String` | Required | Project business display currency, expected `BDT`. | BR-PLAT-001; Confirmed display currency |
 | `pricingSnapshot.calculatedAt` | `Date` | Required | Snapshot creation timestamp. | Technical Recommendation |
 | `event.eventDate` | `Date` | Required | Validated event date. | FR-CUS-002/003, FR-DATA-002; Confirmed |
+| `event.eventType` | `String` | Required | Non-empty event type supplied with the booking request. No enum/controlled value set is defined; allowed values remain PENDING. | A L318, A L461; FR-CUS-002/003, FR-MGR-007; Confirmed field / PENDING values |
 | `event.location` | `String` | Required | Event location text; exact structured format is an implementation detail. | FR-CUS-002; Confirmed need |
 | `event.specialRequirements` | `String` | Optional | Customer special requirements/instructions. | FR-CUS-002; Confirmed need |
 | `bookingStatus` | `String` enum | Required | `Pending`, `Confirmed`, `Rejected`, `Cancelled`. | BR-STAT-002; Confirmed |
@@ -393,6 +406,8 @@ erDiagram
 **Validation and integrity notes**
 
 - **Confirmed:** At creation, the backend loads the package's current price, calculates the total, stores the immutable snapshot, and sets `bookingStatus = Pending`, `eventProgress = Not Applicable`.
+- **Confirmed:** Each booking request must include a non-empty `event.eventType`; no enum is defined or enforced, and allowed values remain PENDING.
+- **Confirmed/PENDING conflict note:** Source requirement wording that says a booking is marked `Completed` is represented here by `eventProgress = Completed` while `bookingStatus` remains `Confirmed`. No literal `Completed` booking status value is added.
 - **Confirmed:** Client-supplied prices/totals are ignored or rejected.
 - **Confirmed:** Customer cancellation is allowed only for own `Pending` bookings; success sets `Cancelled` and `Not Applicable`.
 - **Confirmed:** Manager accept/reject is allowed only for own `Pending` bookings; accept sets `Confirmed`/`Not Started`; reject sets `Rejected`/`Not Applicable`.
@@ -419,8 +434,8 @@ erDiagram
 | `amount` | `Decimal128` | Required | Full amount copied from `bookings.pricingSnapshot.totalAmount`; no partial amounts. | FR-PAY-002/003; Confirmed |
 | `currency` | `String` | Required | `BDT` display/business currency; no Stripe settlement assumption. | BR-PLAT-001/002; Confirmed |
 | `provider` | `String` enum | Required | `Stripe` for MVP. | FR-PAY-001; Confirmed |
-| `paymentMethod` | `String` | Optional | Method/provider display detail; exact values depend on the selected Stripe flow. | FR-MGR-012, FR-ADM-008; PENDING details |
-| `attemptStatus` | `String` enum | Required | `Pending`, `Paid`, `Failed`, `Refunded`. | FR-PAY-009; Confirmed |
+| `paymentMethod` | `String` | Conditional | Payment method display is required in Manager and Admin transaction views where a method value is available. Exact stored/displayed values depend on the selected Stripe flow and remain PENDING. | A L340, A L409; FR-MGR-012, FR-ADM-008; Confirmed display need / PENDING values |
+| `attemptStatus` | `String` enum | Required | `Pending`, `Paid`, `Failed`, `Refunded`. Successful, pending, failed, and refunded views are required where applicable; `Refunded` is tracking/display only. | A L410, A L439; FR-PAY-009, FR-ADM-008; Confirmed |
 | `stripeIdentifier` | `String` | Optional | Logical placeholder for Stripe-provided transaction/payment identifier; must remain separate from `internalTransactionId`. Exact field name/format is PENDING. | SRS 8.10; Confirmed concept / PENDING details |
 | `initiatedAt` | `Date` | Required | Attempt creation/initiation timestamp. | FR-PAY-004; Confirmed need |
 | `verifiedAt` | `Date` | Conditional | Set only after successful backend verification. | Technical Recommendation |
@@ -442,6 +457,7 @@ erDiagram
 - **Confirmed:** Failed attempts remain in history and do not permanently fail the booking.
 - **Confirmed:** After one verified successful attempt, booking payment outcome becomes `Paid` and further attempts are prevented.
 - **Confirmed:** Duplicate redirects/webhooks/verification responses must be handled idempotently.
+- **Confirmed/PENDING:** Manager and Admin transaction views must display `paymentMethod` where available and must include refunded-attempt views; exact method values and any refund workflow/authority remain PENDING.
 - **PENDING:** Exact Stripe identifier field name, verification response shape, refund processing, and refund authority.
 - **Technical Recommendation:** Use conditional/atomic updates so only one verified success can transition a booking from `Awaiting Payment` to `Paid`.
 
@@ -463,7 +479,7 @@ erDiagram
 | `rating` | `Int32` | Required | Integer 1 to 5. | BR-REV-002; Confirmed |
 | `text` | `String` | Optional | Written review text may be empty/omitted. | BR-REV-002; Confirmed |
 | `createdAt` / `updatedAt` | `Date` | Required | Creation/update timestamps. | Technical Recommendation |
-| `moderationOrVisibility` | Not defined | PENDING | Do not implement edit/delete/moderation/visibility rules until SRS 8.7 is resolved. | SRS 8.7; PENDING |
+| `moderationOrVisibility` | Not defined | PENDING | Do not implement edit/delete/moderation/visibility or public-testimonial rules until SRS 8.7 is resolved. | SRS 8.7; PENDING |
 
 **Validation and integrity notes**
 
@@ -472,6 +488,7 @@ erDiagram
 - Written text is optional.
 - Payment success is not required before review.
 - One review per booking is enforced by backend logic and a unique index.
+- **Conditional/PENDING:** Testimonials are conditional ("if available"). A review is customer feedback and MUST NOT automatically become a public testimonial; any testimonial source, approval, or moderation rule remains PENDING.
 
 ---
 
@@ -498,6 +515,7 @@ erDiagram
 
 - No email/SMS records are created in MVP.
 - Notifications are created only for the five confirmed event types.
+- No quotation notification event type is added. The unresolved quotation-notification wording is preserved in Section 13 and must not be silently mapped to `Booking Submitted`.
 - Customers may view both `Read` and `Unread` notifications and mark only their own as `Read`.
 
 ## 7. Example Documents
@@ -522,6 +540,8 @@ The following examples are illustrative MongoDB-style documents. Identifiers and
 ```
 
 ### 7.2 Package Example with Embedded Menu
+
+PENDING `availabilityStatus` and `visibility` values are intentionally omitted from this example; no values are confirmed.
 
 ```text
 {
@@ -574,11 +594,12 @@ The following examples are illustrative MongoDB-style documents. Identifiers and
   },
   event: {
     eventDate: ISODate("..."),
+    eventType: "Example event type",
     location: "Example event venue",
     specialRequirements: "Vegetarian meals for 10 guests"
   },
   bookingStatus: "Confirmed",
-  eventProgress: "In Progress",
+  eventProgress: "Completed",
   bookingPaymentOutcome: "Awaiting Payment",
   packageSnapshot: {
     packageName: "Wedding Elite Package",
@@ -619,12 +640,20 @@ The following examples are illustrative MongoDB-style documents. Identifiers and
       to: "In Progress",
       changedAt: ISODate("..."),
       changedBy: ObjectId("...")
+    },
+    {
+      from: "In Progress",
+      to: "Completed",
+      changedAt: ISODate("..."),
+      changedBy: ObjectId("...")
     }
   ],
   createdAt: ISODate("..."),
   updatedAt: ISODate("...")
 }
 ```
+
+This completed example keeps `bookingStatus` as `Confirmed` and sets `eventProgress` to `Completed`; no `Completed` booking-status value is introduced.
 
 ### 7.4 Payment Attempt Example
 
@@ -652,6 +681,8 @@ The following examples are illustrative MongoDB-style documents. Identifiers and
   updatedAt: ISODate("...")
 }
 ```
+
+This payment example omits `paymentMethod` because exact allowed values remain PENDING; transaction views display the method where available.
 
 ### 7.5 Review and Notification Examples
 
@@ -721,7 +752,7 @@ The following indexes are part of the data design. Collection names and index na
 **Index notes**
 
 - Ownership fields (`customerId`, `managerId`) must be included in role-scoped queries; indexes alone do not enforce authorization.
-- Visibility/availability indexes are intentionally not defined because the field set and values are PENDING.
+- Indexes on `packages.availabilityStatus` and `packages.visibility` are intentionally not defined because their allowed values and query rules remain PENDING.
 - Unique `stripeIdentifier` behavior must be revisited when SRS 8.10 is resolved.
 
 ## 9. Aggregation and Query Considerations
@@ -760,8 +791,8 @@ From `packages` and `bookings` filtered by `managerId`:
 
 From `paymentAttempts` filtered by `managerId`:
 
-- Payment records including failed/retried attempts.
-- Successful, pending, failed, and refunded attempt views for monitoring.
+- Payment records including failed/retried attempts, with `paymentMethod` displayed where available; exact method values remain PENDING.
+- Successful, pending, failed, and refunded attempt views for monitoring/display; refund processing remains PENDING.
 - Failed attempts shown separately and excluded from Revenue Received.
 
 ### 9.4 Admin Dashboard and Platform Reporting
@@ -780,16 +811,19 @@ From `packages`:
 From `bookings`:
 
 - Total bookings.
-- Total completed events.
-- Booking status distribution.
+- Total completed events (count where `eventProgress = Completed`).
+- Total bookings per Catering Manager (group by `managerId`).
+- Booking status distribution grouped by `bookingStatus` values only (no `Completed` booking status).
 - Most popular packages by booking count using `packageId`/`packageSnapshot.packageName`.
-- Platform-wide bookings filtered by customer snapshot, manager, event date, booking status, and event progress.
+- Platform-wide bookings filtered by customer snapshot, manager, event date, booking status, event progress, and `event.eventType` where supported.
+- Admin review/handling of reported booking issues and inappropriate/fraudulent booking activity is a required responsibility; report data model and workflow remain PENDING.
 
 From `paymentAttempts`:
 
 - Platform Revenue Received from verified successful payments only.
 - Monthly Revenue Received using verified/paid timestamps.
-- Transaction monitoring by attempt status.
+- Transaction monitoring by attempt status, including successful, pending, failed, and refunded views where applicable.
+- Payment method display in transaction views where available; exact method values remain PENDING.
 - Completed bookings awaiting payment by matching bookings without a verified successful attempt.
 
 **PENDING:** If refund workflows are approved, Revenue Received calculation and reporting rules must be revisited.
@@ -800,7 +834,7 @@ From `paymentAttempts`:
 
 - **Confirmed:** Managers may delete their own packages only when historical booking records are not compromised.
 - **Technical Recommendation:** Prefer blocking hard deletion of a package referenced by any booking. If an unreferenced package is deleted, booking snapshots remain unaffected.
-- **PENDING:** Any soft-delete/hidden/inactive state depends on SRS 8.11 and must not be invented.
+- **PENDING:** Any soft-delete/hidden/inactive state depends on the unresolved `availabilityStatus`/`visibility` values and effects under SRS 8.11 and must not be invented.
 
 ### 10.2 Categories
 
@@ -829,9 +863,14 @@ From `paymentAttempts`:
 - **RBAC/ownership:** Every protected query must be scoped by role and ownership: customers by `customerId`, managers by `managerId`, Admins platform-wide. Database indexes support but do not replace authorization checks.
 - **Better Auth integration:** Better Auth owns primary sessions and auth flows; Express verifies JWTs and loads current user role from MongoDB. Stale JWT role claims are not authoritative.
 - **Field protection:** Client-supplied price, total, payment amount, booking status, event progress, payment attempt status, booking payment outcome, and role values are not trusted.
+- **Package state authority:** `availabilityStatus` is Catering Manager-controlled for own packages and `visibility` is Admin-controlled platform-wide; exact values, transitions, and effects remain PENDING.
+- **Role/account-state authority:** Role changes and manager activation/deactivation are Admin-only; Admin activation/deactivation is a confirmed responsibility. Current role is loaded from MongoDB. Exact `managerActive` storage semantics, session effects, authorization effects, and deactivation behavior remain PENDING.
 - **Immutable snapshots:** Booking price/guest/total/package snapshots must not change when package prices or package content change.
 - **Payment integrity:** `Paid` requires backend verification; redirect/callback data alone is insufficient. Duplicate processing is prevented through unique internal IDs, idempotency records, and conditional success transitions.
 - **Auditability:** Status-change history, payment verification metadata, and timestamps support operational troubleshooting without storing secrets.
+- **Issue/fraud boundary:** Admin issue/fraud responsibility is confirmed, but no report collection, status model, workflow, or resolution policy is modeled.
+- **Testimonial boundary:** Reviews are not public testimonials by default; testimonial source/publication rules remain PENDING.
+- **Quotation boundary:** No quotation collection, field, status, PDF artifact, or workflow is modeled; the source terminology conflict is preserved in Section 13.
 - **Sanitization:** User-visible strings (names, descriptions, review text, notification messages) must be validated and safely rendered to reduce injection/XSS risk.
 - **Secrets:** No Better Auth secrets, JWT signing material, Stripe secrets, Gemini keys, database credentials, tokens, or raw payment secrets are stored in these application documents.
 - **Money:** Use a consistent numeric representation (`Decimal128` recommended) and BDT display currency; do not assume Stripe settlement/presentment support for BDT.
@@ -841,23 +880,28 @@ From `paymentAttempts`:
 
 | SRS ID | Status | Database Impact | Design Treatment |
 |---|---|---|---|
-| 8.1 | PENDING | Quotation terminology/artifact decision | No quotation collection or negotiation fields are added. Fixed-price/no-negotiation model is preserved. |
-| 8.2 | Partially resolved; exception matrix PENDING | Exceptional booking status transitions beyond confirmed MVP rules | Only confirmed values/transitions are stored/enforced. No confirmed-booking cancellation/refund/penalty/rescheduling fields are added. |
-| 8.3 | Partially resolved; details PENDING | Manager-access request form fields, documents, criteria, audit details | `managerAccessRequests` stores only minimal confirmed workflow fields; `extraFields` remains undefined. |
+| 8.1 | PENDING | Quotation terminology/artifact conflict | A L434 prohibits quotation/negotiation/advance/partial payment; A L501 requires quotation-submitted notification; A L601 lists optional PDF quotation. No quotation collection, field, status, PDF artifact, or workflow is added. Fixed-price/no-negotiation model is preserved; A L501 remains unresolved. |
+| 8.2 | Partially resolved; exception matrix PENDING | Exceptional booking status transitions beyond confirmed MVP rules | Only confirmed values/transitions are stored/enforced. No confirmed-booking cancellation/refund/penalty/rescheduling fields are added. Completion is `eventProgress = Completed`; no `Completed` booking-status value is added. |
+| 8.3 | Partially resolved; details PENDING | Manager-access request form fields, documents, criteria, audit details; Admin role changes and manager activation/deactivation | `managerAccessRequests` stores only minimal confirmed workflow fields; `extraFields` remains undefined. Admin-only role/account-state authority and activation/deactivation responsibility are confirmed; exact promotion criteria, audit metadata, `managerActive` storage semantics, session effects, authorization effects, and deactivation behavior remain PENDING. |
 | 8.4 | Resolved | Google sign-up default role | `users.role` defaults to `Customer` for all new accounts. |
-| 8.5 | Core resolved; route/presentation PENDING | Booking details fields and role-based access are confirmed | Required booking/package/menu/event/payment data is represented. Route strategy is not a database decision. |
-| 8.6 | PENDING | Refund workflow and authority | `Refunded` is an attempt status only; no refund initiation/approval fields or workflow are added. |
-| 8.7 | Partially resolved; details PENDING | Review edit/delete/moderation/visibility/additional fields | Core review fields are defined; moderation/visibility fields are intentionally absent. |
-| 8.8 | Resolved | In-app notification scope and states | Five event types, `Unread` initial state, customer ownership, and `Read` updates are represented. |
+| 8.5 | Core resolved; route/presentation PENDING | Booking details fields and role-based access are confirmed | Required booking/package/menu/event/payment data is represented, including required `event.eventType`. Route strategy is not a database decision. |
+| 8.6 | PENDING | Refund workflow and authority | `Refunded` is an attempt status for tracking/display where applicable; refunded views are required in Admin transaction monitoring. No refund initiation/approval fields or workflow are added. |
+| 8.7 | Partially resolved; details PENDING | Review edit/delete/moderation/visibility/additional fields; public testimonial source/publication | Core review fields are defined; moderation/visibility fields are intentionally absent. Testimonials are conditional and reviews are not automatically public testimonials. |
+| 8.8 | Resolved | In-app notification scope and states | Five event types, `Unread` initial state, customer ownership, and `Read` updates are represented. No quotation notification event type is added. |
 | 8.9 | Partially resolved | Currency formatting/localization and Stripe support verification | `currency = BDT` is stored as business display currency; formatting and settlement assumptions are not added. |
-| 8.10 | Partially resolved | Exact internal/Stripe identifier field names and Stripe response shape | Internal transaction ID is confirmed; `stripeIdentifier` is a logical placeholder and exact naming/shape remains PENDING. |
-| 8.11 | PENDING | Package visibility/activation/booking availability | No visibility/activation values or booking-availability policy are added. |
+| 8.10 | Partially resolved | Exact internal/Stripe identifier field names and Stripe response shape | Internal transaction ID is confirmed; `stripeIdentifier` is a logical placeholder and exact naming/shape remains PENDING. Payment method display is required where available; exact values remain PENDING. |
+| 8.11 | PENDING | Package `availabilityStatus` vs `visibility` values and effects | Split confirmed: `availabilityStatus` is Catering Manager-controlled and `visibility` is Admin-controlled. No values, transitions, or listing/detail/booking effects are added. |
+| A L318 / A L461 | PENDING | Booking event type allowed values | Required non-empty `event.eventType` is confirmed; no enum or controlled value set is added. |
+| A L369 / A L375 | PENDING | Admin role changes and manager activation/deactivation details | Admin-only authority and activation/deactivation responsibility confirmed; exact promotion, audit, storage, session, authorization, and deactivation details remain PENDING. |
+| FR-ADM-007 / A L404 / A L405 | PENDING | Admin issue/fraud data model and workflow | Responsibility confirmed; no report collection, status model, workflow, or resolution rule is modeled. |
+| A L163 / FR-PUB-002 | PENDING | Public testimonial source/publication | Testimonials are conditional; reviews are not automatically public testimonials. |
+| A L306 / A L386 | PENDING | Package availability vs visibility authority details | Manager-controlled availability and Admin-controlled visibility are separate; values and behavior remain PENDING. |
 
 ## 13. Conflicts and Assumptions Found
 
 1. **Architecture note vs SRS/BR confirmation:** The architecture sequence note mentions a PENDING explicit Pending-state Event Progress value. The SRS and business rules confirm initial `eventProgress = Not Applicable` for new Pending bookings. This database design follows the SRS/BR value.
 2. **Older overview wording:** The project overview contains older pending items that have since been resolved by the SRS/business rules (roles, notification mechanism, transaction IDs, review core rules). This design follows the latest SRS/BR decisions.
-3. **Quotation terminology:** Legacy quotation wording must not create a quotation artifact or negotiation fields. The confirmed fixed-price/no-negotiation model is preserved.
+3. **Quotation terminology conflict:** A L434 states that no quotation, negotiation, advance payment, or partial payment system should be implemented. A L501 requires notifying customers when a quotation is submitted, and A L601 lists optional PDF quotation generation. The confirmed fixed-price/no-negotiation model is preserved. A L501 remains unresolved and must not be silently reinterpreted as `Booking Submitted`. No quotation collection, field, status, PDF artifact, or workflow is added.
 4. **Payment gateway alternatives:** Older source wording mentions alternatives; the confirmed MVP gateway is Stripe. The `provider` field is fixed to `Stripe` for MVP.
 5. **Currency vs Stripe eligibility:** BDT is the project display currency, but live Stripe merchant eligibility for the project's use case is not assumed.
 6. **Better Auth schema details:** Exact Better Auth adapter/JWT plugin collection names, field names, and JWKS configuration are version-dependent and intentionally not invented.
@@ -866,6 +910,11 @@ From `paymentAttempts`:
 9. **Single-database assumption:** The SRS assumes a single MongoDB database for application data. This design uses one logical database model; separate dev/test/prod databases remain a deployment recommendation.
 10. **Multiple-booking assumption:** A customer may have multiple bookings and historical records; the model supports a `1:N` customer-to-booking relationship.
 11. **Profile field mapping:** Contact/profile fields are a technical mapping of the confirmed profile-update requirements because the SRS does not enumerate every allowed profile field.
+12. **Booking completion terminology:** Source requirement lines A L38, L335, L344, L426, L427, and L436 describe the booking as marked `Completed`. The confirmed SRS/BR model uses `eventProgress = Completed` while `bookingStatus` remains `Confirmed`; no literal `Completed` booking status is added.
+13. **Package state split:** Source requirement lines A L306 and A L386 distinguish Catering Manager availability status from Admin package visibility. This design preserves the split without inventing values or effects.
+14. **Admin issue/fraud responsibility:** Source requirement lines A L404 and A L405 require Admin handling of reported booking issues and inappropriate/fraudulent activity. No report collection, workflow, status, or resolution policy is invented.
+15. **Testimonials:** Source requirement line A L163 makes testimonials conditional ("if available"). Reviews are customer feedback and are not automatically public testimonials.
+16. **Optional source features:** A L601 to A L604 are optional and excluded from MVP unless separately approved.
 
 ## 14. Requirement Traceability Summary
 
@@ -873,6 +922,15 @@ From `paymentAttempts`:
 |---|---|---|
 | Registration, unique email, default Customer role, Google sign-up role rule | FR-AUTH-001/003/004; BR-AUTH-001/002/003 | `users`, Better Auth-managed identity collections |
 | Manager access approval | FR-CUS-011, FR-ADM-002/004; BR-AUTH-004/005 | `managerAccessRequests`, `users.role` |
+| Admin role changes and manager activation/deactivation | A L369, A L375; FR-ADM-002/004 | `users.role`, reserved `users.managerActive`, `users.roleAudit`; exact storage/session/authorization/deactivation effects PENDING |
+| Package availability vs visibility split | A L306, A L386; SRS 8.11; FR-MGR-002/004/005, FR-ADM-005 | `packages.availabilityStatus`, `packages.visibility`; values PENDING |
+| Booking event type | A L318, A L461; FR-CUS-002/003, FR-MGR-007, FR-AI-002 | `bookings.event.eventType`; non-empty string, no enum |
+| Booking completion terminology conflict | A L38, L335, L344, L426, L427, L436; SRS 7.1/7.2, FR-MGR-010/011 | Separate `bookingStatus`/`eventProgress`; no `Completed` booking status |
+| Admin issue/fraud responsibility | A L404, A L405; FR-ADM-007 | Admin reporting notes; data model/workflow PENDING |
+| Testimonials conditional | A L163; FR-PUB-002 | `reviews` with no automatic public testimonial; publication PENDING |
+| Quotation terminology conflict | A L434, A L501, A L601; SRS 8.1 | No quotation collection, field, status, PDF artifact, or workflow |
+| Payment method and refunded transaction display | A L340, A L409, A L410, A L439; FR-MGR-012, FR-ADM-008 | `paymentAttempts.paymentMethod`, `attemptStatus`; values/refund workflow PENDING |
+| Platform-wide bookings per manager | A L565; FR-ANL-002 | Admin aggregation grouped by `managerId` |
 | Role-based API/ownership enforcement | FR-AUTH-007/008/009; BR-AUTH-003; Architecture Sections 8/12 | Ownership fields, indexes, role-loaded-from-MongoDB design |
 | Public packages and featured packages | FR-PUB-003/004/005/006 | `packages`, `categories`, embedded `menuItems` |
 | Manager package CRUD and embedded menu | FR-MGR-002/003/004/005/006 | `packages`, deletion safeguards, embedded menu |
@@ -902,3 +960,13 @@ From `paymentAttempts`:
 - [x] Deletion safeguards and historical integrity addressed.
 - [x] Better Auth session/JWT separation and MongoDB-current-role authority preserved.
 - [x] Pending SRS decisions preserved as PENDING.
+- [x] Required booking event type documented without an enum.
+- [x] Manager-controlled availabilityStatus and Admin-controlled visibility documented as separate package states; values PENDING.
+- [x] Booking completion wording conflict documented; no completed booking-status value added.
+- [x] Admin issue/fraud responsibility documented with data model/workflow PENDING.
+- [x] Platform-wide bookings-per-manager aggregation documented.
+- [x] Testimonials documented as conditional and not derived automatically from reviews.
+- [x] Quotation contradiction preserved; no quotation workflow or artifact added.
+- [x] Admin-only role changes and manager activation/deactivation documented with reserved `managerActive` and exact storage/session/authorization/deactivation effects PENDING.
+- [x] Payment method and refunded transaction display requirements documented with values/workflow PENDING.
+- [x] Source-optional PDF quotation, email notifications, wishlist, and event calendar excluded from MVP unless approved.

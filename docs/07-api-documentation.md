@@ -66,7 +66,7 @@ All production traffic SHALL use HTTPS.
 - Search/filter/sort MUST be executed by backend MongoDB queries or aggregation pipelines, not frontend-only filtering.
 - `search` is a text query where supported.
 - `sort` values MUST be from an allowlist per endpoint; unknown values return `422 VALIDATION_ERROR`.
-- Unknown query parameters SHOULD be rejected with `422 VALIDATION_ERROR` to avoid silent client mistakes.
+- Unknown query parameters MUST be rejected with `422 VALIDATION_ERROR` to avoid silent client mistakes.
 - Public package visibility/activation/booking-availability filters are **PENDING (SRS 8.11)** and MUST NOT be applied as policy.
 
 ### 3.4 Success Response Structure
@@ -103,14 +103,16 @@ All errors use:
 }
 ```
 
+Invalid or unsupported query, filter, sort, or pagination options return HTTP `422` with error code `VALIDATION_ERROR`.
+
 | HTTP Status | Code | Meaning |
 |---:|---|---|
-| 400 | `BAD_REQUEST` | Malformed request, unsupported query/sort option, or invalid JSON. |
+| 400 | `BAD_REQUEST` | Malformed request syntax or invalid JSON; not used for field or query-option validation failures. |
 | 401 | `UNAUTHORIZED` | Missing, invalid, or expired JWT. |
 | 403 | `FORBIDDEN` | Role or ownership check failed. |
 | 404 | `NOT_FOUND` | Resource does not exist or is unavailable. |
 | 409 | `CONFLICT` | Request conflicts with current state, e.g., cancelling a non-Pending booking or paying after verified success. |
-| 422 | `VALIDATION_ERROR` | Field-level validation failure; all known field errors are returned together. |
+| 422 | `VALIDATION_ERROR` | Field-level validation failure, including invalid or unsupported query, filter, sort, or pagination options; all known field errors are returned together. |
 | 429 | `RATE_LIMITED` | Rate limit exceeded. Rate-limit headers are included. |
 | 502 / 503 | `UPSTREAM_ERROR` | Stripe/Gemini/Better Auth upstream failure or timeout. |
 | 500 | `INTERNAL_ERROR` | Unexpected server failure; no stack trace or secret is exposed. |
@@ -173,7 +175,7 @@ Shared endpoints are counted once in the module where first defined:
 | `GET /api/v1/customers/me/dashboard` | Customer booking/payment summary. | Customer only. | None. | `200` `data: { totalBookings, pendingRequests, confirmedBookings, completedEvents, totalAmountPaid, recentBookings[] }` | `401`, `403`, `500` | Scoped by authenticated `customerId`. Paid totals use verified successful payments only. | FR-CUS-001, FR-ANL-001 |
 | `GET /api/v1/customers/me/profile` | View own profile. | Customer only. | None. | `200` `data: { id, name, email, profile }` | `401`, `403`, `500` | Own profile only; no role field mutation. | FR-CUS-009 |
 | `PATCH /api/v1/customers/me/profile` | Update allowed profile fields. | Customer only. | Body: permitted fields such as `name`, `contactNumber`, `address`, `imageUrl`, basic account info as permitted. Exact field list is an implementation detail. | `200` `data: { id, profile }` | `401`, `403`, `422`, `500` | Role, password, privileged flags, prices, and payment fields are not accepted. | FR-CUS-009, BR-AUTH-003 |
-| `POST /api/v1/bookings` | Submit a fixed-price booking request. | Customer only. | Body: `packageId`, `eventDate`, `eventLocation`, `guestCount`, `specialRequirements?`. Client price/total fields are ignored or rejected. | `201` `data: { bookingId, bookingReference, bookingStatus: "Pending", eventProgress: "Not Applicable", pricingSnapshot }` | `401`, `403`, `404` package, `422`, `500` | Backend loads package price; total = booking-time price × guest count; guest count must meet package minimum; date validated. Availability beyond valid package reference is **PENDING**. | FR-CUS-002/003, FR-DATA-002/003, BR-BOOK-003/004 |
+| `POST /api/v1/bookings` | Submit a fixed-price booking request. | Customer only. | Body: `{ "packageId": "...", "eventType": "<non-empty string>", "eventDate": "...", "eventLocation": "...", "guestCount": 10, "specialRequirements": "..." }`; `specialRequirements` is optional. Client price/total fields are ignored or rejected. | `201` `data: { bookingId, bookingReference, bookingStatus: "Pending", eventProgress: "Not Applicable", pricingSnapshot }` | `401`, `403`, `404` package, `422`, `500` | Backend loads package price; total = booking-time price × guest count; `eventType` must be a non-empty string with no enum or controlled value set enforced; guest count must meet package minimum; date validated. Availability beyond valid package reference is **PENDING**. | FR-CUS-002/003, FR-DATA-002/003, BR-BOOK-003/004/006/007 |
 | `GET /api/v1/customers/me/bookings` | List own bookings. | Customer only. | Filters: `bookingStatus`, `eventProgress`, `paymentOutcome`, `eventDateFrom`, `eventDateTo`, `page`, `limit`. | `200` `data: [ bookingSummary ]`, pagination `meta`. | `401`, `403`, `422`, `500` | Scoped by `customerId`. Shows status/progress/payment outcome separately. | FR-CUS-004/006 |
 | `GET /api/v1/bookings/{bookingId}` | View role-scoped booking details. | Customer owner; Manager owner; Admin. | `bookingId`. | `200` `data: { bookingReference, bookingDate, customerInfo, managerInfo, packageInfo, embeddedMenuItems, eventDetails, guestCount, pricingSnapshot, totalAmount, bookingStatus, eventProgress, bookingPaymentOutcome, paymentAttempts[] }` | `401`, `403`, `404`, `500` | Customers only own bookings; Managers only bookings for own packages; Admins all. Booking details content/access are resolved by SRS 8.5; route strategy is PENDING and does not change this contract. | FR-CUS-004/006, FR-MGR-007, FR-ADM-007, SRS 8.5 |
 | `POST /api/v1/bookings/{bookingId}/cancellation` | Cancel an eligible Pending booking. | Customer owner only. | `bookingId`; no body. | `200` `data: { bookingId, bookingStatus: "Cancelled", eventProgress: "Not Applicable" }` | `401`, `403`, `404`, `409`, `500` | Only own `Pending`. Confirmed bookings cannot be cancelled in MVP. No refund/penalty/rescheduling policy applied. | FR-CUS-005, BR-STAT-006/007/008 |
@@ -207,7 +209,7 @@ Shared endpoints are counted once in the module where first defined:
 
 | Method & Route | Purpose | Auth & Role | Request | Success Response | Possible Errors | Ownership / Validation Rules | FR |
 |---|---|---|---|---|---|---|---|
-| `GET /api/v1/admin/dashboard` | Platform-wide dashboard statistics. | Admin only. | None. | `200` `data: { totalCustomers, totalManagers, totalPackages, totalBookings, totalCompletedEvents, revenueReceived, awaitingPaymentSummary, failedAttemptsSummary }` | `401`, `403`, `500` | Platform-wide scope. Revenue uses verified successful payments only. | FR-ADM-001, FR-ANL-001/002 |
+| `GET /api/v1/admin/dashboard` | Platform-wide dashboard statistics. | Admin only. | None. | `200` `data: { totalCustomers, totalManagers, totalPackages, totalBookings, totalBookingsByManager: [ { managerId, totalBookings } ], totalCompletedEvents, revenueReceived, awaitingPaymentSummary, failedAttemptsSummary }` | `401`, `403`, `500` | Platform-wide scope. Backend computes total bookings for each Catering Manager by grouping booking records by `managerId`; the `managerId` filter on `GET /api/v1/admin/bookings` is not a substitute for this aggregation. Revenue uses verified successful payments only. | FR-ADM-001, FR-ANL-001/002 |
 | `GET /api/v1/admin/customers` | Search/list customers. | Admin only. | `search` by name/email, `page`, `limit`. | `200` `data: [ customerSummary ]`, pagination `meta`. | `401`, `403`, `422`, `500` | Admin-only. No password/auth secrets returned. | FR-ADM-003 |
 | `GET /api/v1/admin/customers/{userId}` | View customer details and booking summary. | Admin only. | `userId`. | `200` `data: { id, name, email, profile, bookingSummary }` | `401`, `403`, `404`, `500` | Admin-only. | FR-ADM-003 |
 | `GET /api/v1/admin/managers` | Search/list catering managers. | Admin only. | `search`, `managerActive?` exact field/semantics **PENDING**, `page`, `limit`. | `200` `data: [ managerSummary ]`, pagination `meta`. | `401`, `403`, `422`, `500` | Admin-only. | FR-ADM-002 |
@@ -295,7 +297,7 @@ Backend query behavior is required for:
 |---|---|---|
 | `GET /api/v1/customers/me/dashboard` | Counts and recent summaries scoped to `customerId`; paid total from verified attempts. | Verified successful payments only. |
 | `GET /api/v1/managers/me/dashboard` | Package/booking/event counts, Revenue Received, awaiting payment, failed attempts separately. | Scoped to `managerId`; failed attempts excluded from revenue. |
-| `GET /api/v1/admin/dashboard` | Platform counts, status distribution support, Revenue Received, monthly revenue support, popular packages support. | Verified successful payments only; failed attempts excluded. |
+| `GET /api/v1/admin/dashboard` | Platform counts, total bookings for each Catering Manager grouped by `managerId`, status distribution support, Revenue Received, monthly revenue support, popular packages support. | Verified successful payments only; failed attempts excluded. The `managerId` filter on `GET /api/v1/admin/bookings` is not a substitute for the grouped per-manager booking total. |
 | `GET /api/v1/admin/payment-attempts` | Transaction monitoring and refunded-status display. | `Refunded` does not imply an approved refund workflow. |
 
 ## 8. Security, Validation, and Rate Limiting

@@ -35,8 +35,11 @@ CaterPro is a role-based web platform that connects customers with catering busi
 | API | Application Programming Interface |
 | JWT | JSON Web Token |
 | BDT | Bangladeshi Taka (project business display currency; Stripe account settlement/presentment support must be verified before deployment) |
-| Booking Status | The operational decision/request lifecycle state of a booking (`Pending`, `Confirmed`, `Rejected`, `Cancelled`). It is conceptually separate from event progress and payment status. |
+| Booking Status | The operational decision/request lifecycle state of a booking (`Pending`, `Confirmed`, `Rejected`, `Cancelled`). It is conceptually separate from event progress and payment status. Completion is not a Booking Status value. |
 | Event Progress | The service-delivery progress state for a booking (`Not Applicable`, `Not Started`, `Preparation`, `In Progress`, `Completed`). It is conceptually separate from booking status and payment status. |
+| Event Type | A required non-empty descriptor of the event for a booking request. No controlled value set is defined in the approved requirements. |
+| Package Availability Status | Catering Manager-controlled package state for that Manager's own packages. Allowed values and exact effects are PENDING. |
+| Package Visibility | Admin-controlled package state across the platform. Allowed values and exact effects are PENDING. |
 | Payment Attempt Status | The status of an individual payment attempt record (`Pending`, `Paid`, `Failed`, `Refunded`). Each attempt retains its own status and history. |
 | Booking Payment Outcome/Summary | The overall payment outcome for a booking, derived from payment attempt records (for example, paid after a verified successful attempt, or awaiting payment/unpaid when no verified successful payment exists). A failed attempt does not by itself make the booking permanently failed if another attempt can be made. |
 | Payment Status | Generic term used in UI/reporting contexts; where applicable, requirements distinguish **Payment Attempt Status** from **Booking Payment Outcome/Summary**. |
@@ -85,6 +88,9 @@ CaterPro is a full-stack web application with:
 - Rejected Manager-access requests must not grant Manager access; the user remains a **Customer**.
 - Backend authorization must prevent users from modifying their own roles or bypassing the Admin-controlled approval process.
 - Admin role assignment remains restricted to authorized Admin operations.
+- Only an authorized Admin may change user roles or activate/deactivate Catering Manager accounts; exact promotion criteria, audit metadata, session effects, and deactivation effects remain Pending Clarification.
+- Each booking request must include a non-empty event type; no controlled set of event-type values is defined.
+- Package state is split into Catering Manager-controlled availability status and Admin-controlled visibility; allowed values and exact listing/detail/booking effects remain Pending Clarification.
 - Fixed-price package model (price per person).
 - At booking creation time, the backend must capture and permanently store the package price per person (booking-time price snapshot), guest count, and calculated total booking amount.
 - Total booking amount = package price per person (booking-time snapshot) × guest count.
@@ -122,6 +128,7 @@ CaterPro is a full-stack web application with:
 - Payment Attempt Status **Failed** can be recorded only after the backend determines the attempt has failed or is not valid.
 - Untrusted redirects or callbacks must never change a payment attempt status or booking payment outcome to **Paid**.
 - Managers must not manually mark bookings as paid.
+- Manager and Admin transaction views shall display payment method where available and shall include successful, pending, failed, and refunded attempt views where applicable; exact method values and any refund workflow remain Pending Clarification.
 - AI assistant must use actual platform data for recommendations and must not invent prices or availability.
 - Frontend configuration keys and database credentials must be secured via environment variables.
 
@@ -132,11 +139,11 @@ CaterPro is a full-stack web application with:
 - Any feature that allows per-booking package price changes by manager or customer.
 
 ### 2.6 Optional Items (Not MVP Commitments)
-The following may be considered later but are not confirmed MVP requirements unless approved:
-- PDF quotation generation
-- Email notifications
-- Wishlist
-- Event calendar for managers
+The following source-optional items may be considered later but are excluded from MVP unless separately approved:
+- PDF quotation generation (A L601) - not an approved quotation workflow; see Section 8, item 1
+- Email notifications (A L602)
+- Wishlist (A L603)
+- Event calendar for managers (A L604)
 
 ## 3. System Modules and Functional Requirements
 
@@ -151,7 +158,7 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-PUB-002 Home Page Content
 - **Description:** The system shall provide a home page with a hero section, featured packages, process explanation, categories, benefits, testimonials (if available), and a catering-partner CTA.
 - **Inputs:** Page load; featured package data; optional testimonial data.
-- **Expected Behavior:** The page renders required sections with meaningful content and CTAs (e.g., explore services, become a catering partner). Dynamic sections show loading/empty states as needed.
+- **Expected Behavior:** The page renders required sections with meaningful content and CTAs (e.g., explore services, become a catering partner). Dynamic sections show loading/empty states as needed. Testimonials are conditional: they appear only when available, and a customer review does not automatically become a public testimonial.
 - **Outcome:** Visitors understand the platform value proposition and can navigate to package discovery or onboarding entry points.
 
 #### FR-PUB-003 Featured Packages Display
@@ -163,13 +170,13 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-PUB-004 All Catering Packages Listing
 - **Description:** The system shall provide an all-packages page that lists catering packages in a responsive grid.
 - **Inputs:** Page load; package list API request.
-- **Expected Behavior:** The system displays package cards with image, name, short description, category, price per person, minimum guest requirement, and details action; total listed packages are shown. Package visibility/activation and booking-availability rules are not fully specified in this SRS and remain pending clarification (see Section 8).
+- **Expected Behavior:** The system displays package cards with image, name, short description, category, price per person, minimum guest requirement, and details action; total listed packages are shown. Package visibility is Admin-controlled and availability status is Catering Manager-controlled; allowed values and their listing/detail/booking effects remain pending clarification (see Section 8).
 - **Outcome:** Users can browse listed packages.
 
 #### FR-PUB-005 Package Search, Filter, Sort, and Pagination
 - **Description:** The system shall support package search, filtering, sorting, and pagination using backend API queries.
 - **Inputs:** Search term, category filter, price range, sort option, page number/page size (as implemented).
-- **Expected Behavior:** The backend applies query parameters to retrieve matching results; frontend displays results, total count, and active filters; users can clear filters. The exact rule for which packages are publicly listable/bookable (visibility/activation/availability) is pending clarification and must not be assumed beyond approved rules.
+- **Expected Behavior:** The backend applies query parameters to retrieve matching results; frontend displays results, total count, and active filters; users can clear filters. The exact rule for which packages are publicly listable/bookable, including Admin-controlled visibility and Catering Manager-controlled availability status, is pending clarification and must not be assumed beyond approved rules.
 - **Outcome:** Users can efficiently find relevant packages without relying on frontend-only filtering of preloaded data.
 
 #### FR-PUB-006 Package Details Page
@@ -256,20 +263,20 @@ The following may be considered later but are not confirmed MVP requirements unl
 
 #### FR-CUS-002 Booking Request Submission
 - **Description:** The system shall allow authenticated customers to submit booking requests for fixed-price packages.
-- **Inputs:** Package ID, event date, event location, expected guest count, special requirements (and other required booking fields).
-- **Expected Behavior:** The system validates inputs, confirms the selected package reference is valid, retrieves the package's current price per person from the database at booking creation time, calculates total amount on the backend (`price per person at booking time × guest count`), and permanently stores the booking-time price snapshot (package price per person at booking time), guest count, and calculated total booking amount with the booking record. The system then stores the booking request with initial **Booking Status = Pending** and **Event Progress = Not Applicable**. Any package visibility/activation/booking-availability eligibility rule beyond reference validity remains pending clarification unless explicitly approved.
+- **Inputs:** Package ID, event type, event date, event location, expected guest count, special requirements (and other required booking fields).
+- **Expected Behavior:** The system validates inputs, including a non-empty event type with no enforced enum or controlled value set, confirms the selected package reference is valid, retrieves the package's current price per person from the database at booking creation time, calculates total amount on the backend (`price per person at booking time × guest count`), and permanently stores the booking-time price snapshot (package price per person at booking time), guest count, and calculated total booking amount with the booking record. The system then stores the booking request with initial **Booking Status = Pending** and **Event Progress = Not Applicable**. Any package visibility/availability eligibility rule beyond reference validity remains pending clarification unless explicitly approved.
 - **Outcome:** A booking request is created with a backend-calculated, permanently stored booking-time price snapshot and total amount, and the booking enters the pending review state.
 
 #### FR-CUS-003 Booking Request Validation
 - **Description:** The system shall validate booking request inputs on frontend and backend.
 - **Inputs:** Booking form submission payload.
-- **Expected Behavior:** The system checks required fields, guest count validity, event date validity, and package reference validity; invalid submissions are rejected with meaningful messages. Package visibility/activation/booking-availability validation rules are not fully specified and remain pending clarification.
+- **Expected Behavior:** The system checks required fields, including a non-empty event type without an enforced enum, guest count validity, event date validity, and package reference validity; invalid submissions are rejected with meaningful messages. Package visibility/availability validation rules are not fully specified and remain pending clarification.
 - **Outcome:** Only valid booking requests are accepted.
 
 #### FR-CUS-004 Booking List and Details (Customer)
 - **Description:** The system shall allow customers to view their booking list and booking details.
 - **Inputs:** Authenticated customer request; optional booking ID.
-- **Expected Behavior:** The list shows package name, event date, guest count, total amount, booking payment outcome/summary, booking status, and event progress. Details show package/menu/event/payment/booking information, including the stored booking-time price snapshot, calculated total booking amount used for payment, and payment attempt history with each attempt's own status.
+- **Expected Behavior:** The list shows package name, event type, event date, guest count, total amount, booking payment outcome/summary, booking status, and event progress. Details show package/menu/event/payment/booking information, including the stored event type, booking-time price snapshot, calculated total booking amount used for payment, and payment attempt history with each attempt's own status.
 - **Outcome:** Customers can track and review their own bookings with the immutable payable amount captured at booking creation.
 
 #### FR-CUS-005 Booking Cancellation (Pending Requests)
@@ -324,9 +331,9 @@ The following may be considered later but are not confirmed MVP requirements unl
 
 #### FR-MGR-002 Package Creation
 - **Description:** The system shall allow managers to create catering packages with embedded menu items.
-- **Inputs:** Package name, description, category, image, price per person, minimum guest count, included menu items, additional information.
-- **Expected Behavior:** The system validates required fields and menu item structure, then stores the package under the authenticated manager.
-- **Outcome:** A new package becomes available according to visibility rules.
+- **Inputs:** Package name, description, category, image, price per person, minimum guest count, included menu items, additional information, and `availabilityStatus` where supported (values PENDING).
+- **Expected Behavior:** The system validates required fields and menu item structure, then stores the package under the authenticated manager. Availability status is Catering Manager-controlled; Admin-controlled visibility remains a separate field with values and effects pending clarification.
+- **Outcome:** A new package is stored under the authenticated manager with package state fields separated by authority; no value set or public-listing behavior is assumed.
 
 #### FR-MGR-003 Menu Item Management Within Package
 - **Description:** The system shall allow managers to add, edit, and remove menu items within a package create/edit flow.
@@ -337,13 +344,13 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-MGR-004 Package Listing and Detail Management (Manager)
 - **Description:** The system shall allow managers to view and manage their own packages.
 - **Inputs:** Authenticated manager request; package ID for detail/edit actions.
-- **Expected Behavior:** The system lists only manager-owned packages and supports viewing full package/menu details.
+- **Expected Behavior:** The system lists only manager-owned packages, shows each package's Catering Manager-controlled `availabilityStatus` where supported, and supports viewing full package/menu details. Admin-controlled `visibility` is a separate field; exact values and effects remain pending clarification.
 - **Outcome:** Managers can maintain their catalog.
 
 #### FR-MGR-005 Package Update
 - **Description:** The system shall allow managers to update their own package information.
-- **Inputs:** Package update payload (pricing, images, menu items, descriptive fields, availability/visibility fields where applicable).
-- **Expected Behavior:** The system validates changes, enforces ownership, and saves updates to the package record. Package price changes apply only to future bookings; existing bookings retain their stored booking-time price snapshot and calculated total booking amount.
+- **Inputs:** Package update payload (pricing, images, menu items, descriptive fields, `availabilityStatus` where applicable; Admin-controlled `visibility` is not a manager-editable field).
+- **Expected Behavior:** The system validates changes, enforces ownership, and saves updates to the package record. Managers may update `availabilityStatus` only for their own packages; they may not change Admin-controlled `visibility` unless separately approved. Package price changes apply only to future bookings; existing bookings retain their stored booking-time price snapshot and calculated total booking amount.
 - **Outcome:** Package information remains current without changing payable amounts for existing bookings.
 
 #### FR-MGR-006 Package Deletion Safeguards
@@ -355,7 +362,7 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-MGR-007 Booking Request Review (Manager)
 - **Description:** The system shall allow managers to view and review booking requests for their packages.
 - **Inputs:** Authenticated manager request; optional booking ID.
-- **Expected Behavior:** The system displays customer/event/package/guest details and the booking's stored total amount (based on the booking-time price snapshot). The system allows accept or reject actions for eligible pending requests.
+- **Expected Behavior:** The system displays customer/event/package/guest details, including the required event type, and the booking's stored total amount (based on the booking-time price snapshot). The system allows accept or reject actions for eligible pending requests.
 - **Outcome:** Managers can make booking decisions based on availability and requirements while viewing the immutable booking-time payable amount.
 
 #### FR-MGR-008 Accept or Reject Booking Request
@@ -379,13 +386,13 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-MGR-011 Completion Handover for Payment
 - **Description:** The system shall allow managers to mark a delivered booking as completed to enable customer payment.
 - **Inputs:** Manager completion action for an eligible booking.
-- **Expected Behavior:** The system validates ownership and confirms **Booking Status = Confirmed** and current **Event Progress = In Progress**. On success, it sets **Event Progress = Completed** (Booking Status remains **Confirmed**) and makes the booking eligible for post-completion payment. The system shall not mark a booking as completed from **Not Started** or **Preparation**, and shall not apply skip, reverse, or exception transitions.
+- **Expected Behavior:** The system validates ownership and confirms **Booking Status = Confirmed** and current **Event Progress = In Progress**. On success, it sets **Event Progress = Completed** (Booking Status remains **Confirmed**) and makes the booking eligible for post-completion payment. This is the authoritative interpretation of source wording that describes the booking as marked `Completed`; no `Completed` Booking Status value is introduced. The system shall not mark a booking as completed from **Not Started** or **Preparation**, and shall not apply skip, reverse, or exception transitions.
 - **Outcome:** Customer payment becomes available only after service delivery is completed through the normal MVP progression.
 
 #### FR-MGR-012 Manager Payment and Revenue Visibility
 - **Description:** The system shall provide managers with payment and revenue overview for their bookings.
 - **Inputs:** Authenticated manager request.
-- **Expected Behavior:** The system displays payment attempt records (including failed attempts) with customer, amount, method, Payment Attempt Status, internal transaction ID, and Stripe transaction/payment identifier (when available); **Revenue Received** (total of backend-verified successful payments only); failed payment attempts shown separately (not counted as Revenue Received); and completed bookings awaiting payment (completed bookings with no verified successful payment). The system also distinguishes individual attempt statuses from the booking's overall payment outcome/summary. Transaction details are viewable.
+- **Expected Behavior:** The system displays payment attempt records (including failed attempts) with customer, amount, payment method where available, Payment Attempt Status, internal transaction ID, and Stripe transaction/payment identifier (when available); exact payment-method values remain pending clarification. The system displays **Revenue Received** (total of backend-verified successful payments only); failed payment attempts shown separately (not counted as Revenue Received); and completed bookings awaiting payment (completed bookings with no verified successful payment). The system also distinguishes individual attempt statuses from the booking's overall payment outcome/summary. Transaction details are viewable.
 - **Outcome:** Managers can monitor receivables, retry outcomes, and completed-payment status.
 
 #### FR-MGR-013 Manager Profile and Business Management
@@ -411,7 +418,7 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-ADM-002 Catering Manager Management
 - **Description:** The system shall allow admins to manage catering manager accounts and Manager-access requests through an Admin-controlled approval process.
 - **Inputs:** Admin actions to view/search/list managers, view Manager-access requests, approve or reject a Manager-access request, view details, and activate/deactivate manager accounts.
-- **Expected Behavior:** The system performs authorized manager-management actions and displays related packages/bookings for selected managers. When a Customer requests Catering Manager access, only an authorized Admin may review the request. If approved, the system changes the user's role from **Customer** to **Manager**. If rejected, the system does not grant Manager access and the user remains a **Customer**. The detailed request form, required documents, and approval criteria remain pending where not specified.
+- **Expected Behavior:** The system performs authorized manager-management actions and displays related packages/bookings for selected managers. Activation/deactivation of manager accounts is Admin-only; exact session, authorization, dashboard, package, booking, and display effects remain pending clarification. When a Customer requests Catering Manager access, only an authorized Admin may review the request. If approved, the system changes the user's role from **Customer** to **Manager**. If rejected, the system does not grant Manager access and the user remains a **Customer**. The detailed request form, required documents, and approval criteria remain pending where not specified.
 - **Outcome:** Admins can control Manager access through an authorized approval process and review manager activity.
 
 #### FR-ADM-003 Customer Management
@@ -423,13 +430,13 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-ADM-004 Role Management for Users
 - **Description:** The system shall allow admins to change user roles according to approved administrative rules.
 - **Inputs:** Admin role-change request for a user.
-- **Expected Behavior:** The system validates admin authorization before applying any role change. Manager role assignment is granted only through an authorized Admin approval/action (including approval of a Manager-access request). Admin role assignment remains restricted to authorized Admin operations. The backend rejects self-service role changes and any attempt to bypass the Admin-controlled approval process.
+- **Expected Behavior:** The system validates admin authorization before applying any role change. Manager role assignment is granted only through an authorized Admin approval/action (including approval of a Manager-access request). Admin role assignment remains restricted to authorized Admin operations. The backend rejects self-service role changes and any attempt to bypass the Admin-controlled approval process. Exact promotion criteria and audit metadata for role changes remain pending clarification.
 - **Outcome:** Administrative role governance is supported with controlled Manager/Admin role assignment.
 
 #### FR-ADM-005 Package Moderation and Management (Platform-Wide)
 - **Description:** The system shall allow admins to view and manage all catering packages across the platform.
 - **Inputs:** Admin search/filter requests; package ID; moderation/update action.
-- **Expected Behavior:** The system supports viewing package details (including menu items), updating package information when necessary, removing inappropriate/misleading packages, and managing package visibility.
+- **Expected Behavior:** The system supports viewing package details (including menu items), updating package information when necessary, removing inappropriate/misleading packages, and managing Admin-controlled package visibility. Catering Manager-controlled availability status is a separate field; exact values, transitions, and public-listing/detail effects remain pending clarification.
 - **Outcome:** Platform package quality and compliance can be maintained.
 
 #### FR-ADM-006 Catering Category Management
@@ -441,13 +448,13 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-ADM-007 Platform-Wide Booking Management
 - **Description:** The system shall allow admins to view and manage bookings across the platform.
 - **Inputs:** Admin search/filter criteria (customer name, manager, event date, payment status, booking status, event progress) and booking ID.
-- **Expected Behavior:** The system returns matching bookings and detailed booking records showing booking status and event progress separately; admins can review reported issues and manage inappropriate/fraudulent booking activity according to approved policies.
+- **Expected Behavior:** The system returns matching bookings and detailed booking records showing booking status and event progress separately. Admin review/handling of reported booking issues and inappropriate/fraudulent booking activity is a required responsibility under approved policies. Report fields, categories, status values, actor permissions, resolution rules, and any supporting data model or workflow are not defined and remain Pending Clarification; no behavior beyond approved policies is assumed.
 - **Outcome:** Admins have platform-wide booking oversight.
 
 #### FR-ADM-008 Transaction Monitoring
 - **Description:** The system shall allow admins to view and monitor all payment transactions.
 - **Inputs:** Admin transaction list/detail request; optional filters.
-- **Expected Behavior:** The system displays customer, catering manager, amount, payment method, Payment Attempt Status, internal transaction ID, Stripe transaction/payment identifier (when available), and transaction details; supports views for successful, pending, failed, and refunded payment attempts. The system distinguishes Payment Attempt Status from the booking's overall payment outcome/summary and does not count failed attempts as Revenue Received.
+- **Expected Behavior:** The system displays customer, catering manager, amount, payment method where available (exact values pending), Payment Attempt Status, internal transaction ID, Stripe transaction/payment identifier (when available), and transaction details; supports views for successful, pending, failed, and refunded payment attempts. Refunded views are for monitoring/display only and do not imply a refund workflow. The system distinguishes Payment Attempt Status from the booking's overall payment outcome/summary and does not count failed attempts as Revenue Received.
 - **Outcome:** Admins can audit payment activity and monitor revenue, including failed retry history.
 
 #### FR-ADM-009 Awaiting-Payment Visibility
@@ -579,7 +586,7 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-UX-006 Notification Events and Unread Status
 - **Description:** The system shall create in-app notifications for confirmed booking/payment lifecycle events with an initial unread status.
 - **Inputs:** Confirmed notification trigger events.
-- **Expected Behavior:** The system creates a new notification for the affected customer for the following events only (MVP): **Booking Submitted**, **Booking Accepted**, **Booking Rejected**, **Event Progress Updated**, **Payment Successful**. Every newly created notification shall initially have **Unread** status.
+- **Expected Behavior:** The system creates a new notification for the affected customer for the following events only (MVP): **Booking Submitted**, **Booking Accepted**, **Booking Rejected**, **Event Progress Updated**, **Payment Successful**. Every newly created notification shall initially have **Unread** status. A L602 email notification is optional and excluded from MVP.
 - **Outcome:** Customers receive consistent, trackable notifications for key booking/payment events.
 
 #### FR-UX-007 Notification Read/Unread Management
@@ -599,7 +606,7 @@ The following may be considered later but are not confirmed MVP requirements unl
 #### FR-ANL-002 MongoDB Aggregation for Analytics
 - **Description:** The system shall use backend aggregation pipelines to generate analytics/statistics where required.
 - **Inputs:** Analytics/reporting requests.
-- **Expected Behavior:** The backend computes metrics such as bookings per manager, monthly Revenue Received (backend-verified successful payments only), booking status distribution, most popular packages, platform-wide admin statistics, and completed bookings awaiting payment. Failed payment attempts are tracked separately and are not counted as Revenue Received.
+- **Expected Behavior:** The backend computes metrics such as total bookings for each Catering Manager across the platform (grouped by `managerId`), monthly Revenue Received (backend-verified successful payments only), booking status distribution, most popular packages, platform-wide admin statistics, and completed bookings awaiting payment. Failed payment attempts are tracked separately and are not counted as Revenue Received.
 - **Outcome:** Dashboard analytics are consistent and scalable.
 
 ## 4. External Interface Requirements
@@ -729,13 +736,18 @@ The following may be considered later but are not confirmed MVP requirements unl
 - A **Failed** payment attempt does not change booking status or event progress; it does not permanently mark the booking's overall payment outcome as failed if another attempt can be made, and the customer may retry with a new payment attempt.
 - Once a booking has a verified successful payment, the booking's overall payment outcome becomes **Paid** and further payment attempts for that booking must be prevented.
 
+### 7.5 Source Terminology Note: Booking Completion
+Source requirement lines A L38, L335, L344, L426, L427, and L436 describe a booking as being marked **Completed**. The authoritative model remains the separate Booking Status and Event Progress model defined above: service completion is represented by **Event Progress = Completed**, while **Booking Status remains Confirmed**. No `Completed` Booking Status value is introduced. This wording conflict is documented here so that downstream documents do not silently change the lifecycle model.
+
 ## 8. Pending Clarifications (Unresolved)
 
 The following items are unresolved and must not be treated as confirmed requirements until approved:
 
 1. **Quotation terminology vs fixed-price no-negotiation model**
-   - Conflict exists between "quotation" wording in some requirement text and the confirmed no-negotiation, fixed-price, backend-calculated model.
-   - Pending decision: standard terminology (booking request/booking details vs quotation) and whether any quotation artifact exists in MVP.
+   - A L434 states that no quotation, negotiation, advance payment, or partial payment system should be implemented.
+   - A L501 requires notifying customers when a quotation is submitted, and A L601 lists optional PDF quotation generation.
+   - Conflict exists between that wording and the confirmed no-negotiation, fixed-price, backend-calculated model. A L501 must not be silently reinterpreted as `Booking Submitted`.
+   - Pending decision: standard terminology (booking request/booking details vs quotation) and whether any quotation artifact exists in MVP. No quotation collection, field, status, PDF artifact, or workflow is added by this SRS.
 
 2. **Booking lifecycle transition rules (detailed) and confirmed-booking exception handling**
    - The canonical booking status and event progress values are defined in this SRS. For MVP cancellation behavior, only customer-initiated cancellation of a customer's own **Pending** booking is supported. After a booking is **Confirmed**, customer-initiated cancellation is not supported in MVP, and no manager-initiated cancellation workflow is defined for confirmed bookings in MVP.
@@ -743,26 +755,30 @@ The following items are unresolved and must not be treated as confirmed requirem
 
 3. **Manager account creation/authorization flow (core decision resolved; details pending)**
    - **Resolved:** Every newly registered user receives the **Customer** role by default. Users cannot select or assign themselves the **Manager** or **Admin** role during registration. A Customer who wants Catering Manager access must go through an Admin-controlled approval process. Only an authorized Admin can approve the request and change the user's role to **Manager**. Rejected requests do not grant Manager access and the user remains a **Customer**. Backend authorization must prevent users from modifying their own roles or bypassing the approval process. Admin role assignment remains restricted to authorized Admin operations.
-   - **Pending details (not specified):** Detailed Manager-access request form fields, required documents, approval criteria, and any additional workflow/audit details beyond the confirmed rules above.
+   - **Confirmed boundary:** Only an authorized Admin may change user roles (A L375) or activate/deactivate manager accounts (A L369).
+   - **Pending details (not specified):** Detailed Manager-access request form fields, required documents, approval criteria, promotion criteria for Admin/Manager role changes, audit metadata, and session/dashboard/package/booking/display effects of manager deactivation. No deactivation behavior is inferred beyond the Admin-only authority boundary.
 
 4. **Google social sign-up/login role assignment behavior (resolved)**
    - **Resolved:** Social sign-up/login is supported, but newly created accounts default to the **Customer** role and users cannot self-assign **Manager** or **Admin** roles. Manager access for social-auth users follows the same Admin-controlled approval process.
 
 5. **Booking/Quotation details page purpose and access (core business rules resolved)**
-   - **Resolved (purpose and required details):** The system shall provide a booking details view that shows booking reference/date, customer and manager information, package/menu information, event date/location/guest count, booking-time price snapshot and total, booking status, event progress, booking payment outcome/summary, and payment attempt history.
+   - **Resolved (purpose and required details):** The system shall provide a booking details view that shows booking reference/date, customer and manager information, package/menu information, event type, event date/location/guest count, booking-time price snapshot and total, booking status, event progress, booking payment outcome/summary, and payment attempt history.
    - **Resolved (role-based access):** Customers can view only their own booking details. Catering Managers can view booking details for bookings belonging to their own packages. Admins can view all booking details. Backend authorization must enforce these access rules.
    - **Implementation/architecture decision (not an unresolved business requirement):** Whether this is delivered as a shared reusable details page or role-specific routes/pages (and any redirect behavior) is an implementation/presentation decision, as long as the resolved access rules and required booking details are satisfied.
 
 6. **Refund workflow and authority**
-   - "Refunded" status is referenced, but no refund initiation/approval process is defined.
+   - Refunded-attempt views are required for Manager/Admin monitoring where applicable, and payment method display is required where a method value is available; exact payment-method values remain pending.
+   - "Refunded" status is referenced for tracking/display, but no refund initiation/approval/processing workflow or authority is defined.
    - Pending decision: whether refunds are supported operationally in MVP and who/what triggers them.
 
 7. **Review feature specification (core decision resolved; details pending)**
    - **Resolved:** Customers may submit a review only for their own booking when its **Event Progress = Completed**. Each review must include a rating from 1 to 5 stars. Written review text is optional. Only one review is allowed per booking. Backend must enforce booking ownership, completion eligibility, rating validation, and one-review-per-booking restrictions. Successful payment is not required before submitting a review.
-   - **Pending details (not specified):** Review editing, deletion, moderation, and visibility-management rules, and any additional review fields/UX beyond the confirmed core rules.
+   - **Pending details (not specified):** Review editing, deletion, moderation, and visibility-management rules, and any additional review fields/UX beyond the confirmed core rules. Testimonials are conditional ("if available" per A L163 and FR-PUB-002); a review does not automatically become a public testimonial. Any testimonial source, approval, moderation, or publication rule remains pending.
 
-8. **Notification mechanism scope (resolved for MVP in-app notifications)**
+8. **Notification mechanism scope (core mechanism resolved; event list confirmed)**
    - **Resolved:** In-app notifications are stored so customers can access notification history. Every newly created notification initially has **Unread** status. Customers can view both **Read** and **Unread** notifications and can mark their own notifications as **Read**. Customers can only access and update their own notifications. Confirmed MVP notification events are: **Booking Submitted**, **Booking Accepted**, **Booking Rejected**, **Event Progress Updated**, **Payment Successful**.
+   - **Unchanged scope:** A L602 email notification for booking submission is optional and excluded from MVP.
+   - **Source traceability:** A L500 confirms accepted/rejected notifications and A L502 confirms payment-success notifications.
    - **Scope note:** No email or SMS notification requirements are included in MVP. Any email/SMS notification capability remains out of MVP scope unless separately approved.
 
 9. **Currency and localization standard (partially resolved)**
@@ -773,9 +789,18 @@ The following items are unresolved and must not be treated as confirmed requirem
     - **Resolved:** The CaterPro backend generates a unique internal transaction ID for every payment attempt and uses it as the source-of-truth identifier. The internal transaction ID is sent to Stripe during payment initiation. Stripe's own transaction/payment identifier is stored separately when provided. Internal and Stripe identifiers remain separate fields with distinct purposes. Backend payment verification must validate payment using Stripe's supported server-side verification mechanisms and correlate the result with the correct internal payment attempt. A callback or redirect alone must never mark a payment as successful.
     - **Pending details (not specified):** Exact field names in the data model/API payloads and any Stripe-specific identifier format/verification response shape (do not assume specific Stripe API behavior or unsupported capabilities).
 
-11. **Package visibility, activation, and booking-availability rules (pending)**
-    - Package CRUD and Admin moderation/visibility-management requirements exist, but the SRS does not define which package states/flags make a package publicly visible, selectable for new bookings, or unavailable.
-    - Pending decision: package visibility/activation states (e.g., draft/active/inactive/hidden), who can change them, and how visibility/activation affects public listing, package-detail access, and booking eligibility. No new package-availability business policy is confirmed by this note.
+11. **Package availability status and visibility rules (pending values and behavior)**
+    - The confirmed split is: Catering Manager-controlled availability status (A L306) and Admin-controlled visibility (A L386).
+    - Package CRUD and Admin moderation requirements exist, but the SRS does not define allowed values, transitions, or which states make a package publicly visible, selectable for new bookings, or unavailable.
+    - Pending decision: allowed values, who may change each field within the confirmed authority split, and how each field affects public listing, package-detail access, and booking eligibility. No value set or package-availability business policy is confirmed by this note.
+
+12. **Booking event type values (pending)**
+    - A L318 requires event type in manager booking views, A L461 includes event type in AI assistant inputs, and FR-CUS-002/003 require a non-empty value.
+    - Pending decision: whether a controlled value set is ever approved. No enum or controlled values are defined by this SRS.
+
+13. **Admin issue/fraud handling data model and workflow (pending)**
+    - A L404 requires Admin handling of reported booking issues, and A L405 requires Admin management of inappropriate/fraudulent booking activity. FR-ADM-007 confirms the responsibility.
+    - Pending decision: report fields, categories, status values, actor permissions, resolution rules, and any supporting data model or workflow. No report collection, workflow, or resolution policy is defined by this SRS.
 
 ## 9. Traceability and Next-Step Mapping (Planning Aid)
 
@@ -792,3 +817,8 @@ The SRS is considered satisfied for MVP planning when:
 - Confirmed business decisions (roles, fixed-price packages, backend-calculated/verified full payment after completion, no negotiation/partial/advance payment, data-grounded AI) are preserved.
 - Pending clarifications are resolved and reflected consistently in downstream documents before implementation of affected behaviors.
 - Booking status and payment status remain conceptually and technically separate across UI, API, and data models.
+- Booking completion wording does not introduce a `Completed` Booking Status value; completion remains Event Progress = `Completed`.
+- Each booking request captures a non-empty event type without an invented enum.
+- Manager-controlled package availability status and Admin-controlled package visibility remain separate fields with values and behavior still pending where unresolved.
+- Platform-wide total bookings per Catering Manager are available from backend aggregation.
+- Quotation, issue/fraud report, and testimonial workflows are not introduced while their related items remain pending.
