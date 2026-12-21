@@ -1,16 +1,7 @@
-﻿import express, { type Request, type Response } from "express";
-import type { Server } from "node:http";
+﻿import type { Server } from "node:http";
+import { createApp } from "./app/app.js";
 import { closeDatabaseConnection, connectToDatabase } from "./config/database.js";
 import { EnvironmentConfigurationError, getEnvironment } from "./config/env.js";
-
-const app = express();
-
-app.get("/api/health", (_req: Request, res: Response) => {
-  res.status(200).json({
-    status: "ok",
-    service: "CaterPro API",
-  });
-});
 
 let httpServer: Server | null = null;
 let isShuttingDown = false;
@@ -65,6 +56,7 @@ function registerShutdownHandlers(): void {
 
 async function startServer(): Promise<void> {
   const { port } = getEnvironment();
+  const app = createApp();
 
   await connectToDatabase();
 
