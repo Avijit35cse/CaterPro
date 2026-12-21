@@ -1,6 +1,7 @@
 ﻿import express, { type Request, type Response } from "express";
 import type { Server } from "node:http";
 import { closeDatabaseConnection, connectToDatabase } from "./config/database.js";
+import { EnvironmentConfigurationError, getEnvironment } from "./config/env.js";
 
 const app = express();
 
@@ -63,6 +64,8 @@ function registerShutdownHandlers(): void {
 }
 
 async function startServer(): Promise<void> {
+  const { port } = getEnvironment();
+
   await connectToDatabase();
 
   if (isShuttingDown) {
@@ -72,7 +75,6 @@ async function startServer(): Promise<void> {
 
   console.log("Connected to MongoDB.");
 
-  const port = Number(process.env.PORT ?? 5000);
   const server = app.listen(port, () => {
     console.log(`CaterPro API listening on port ${port}`);
   });
@@ -103,10 +105,15 @@ async function startServer(): Promise<void> {
 
 registerShutdownHandlers();
 
-startServer().catch(() => {
+startServer().catch((error: unknown) => {
   process.exitCode = 1;
 
   if (isShuttingDown) {
+    return;
+  }
+
+  if (error instanceof EnvironmentConfigurationError) {
+    console.error(error.message);
     return;
   }
 
