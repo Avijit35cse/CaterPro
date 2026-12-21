@@ -1,0 +1,8 @@
+{
+  "name": "caterpro",
+  "private": true,
+  "workspaces": [
+    "Client",
+    "Server"
+  ]
+}
