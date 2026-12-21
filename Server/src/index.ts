@@ -1,6 +1,12 @@
 ﻿import type { Server } from "node:http";
 import { createApp } from "./app/app.js";
-import { closeDatabaseConnection, connectToDatabase } from "./config/database.js";
+import {
+  closeDatabaseConnection,
+  connectToDatabase,
+  DatabaseIndexInitializationError,
+  getDatabase,
+  initializeDatabaseIndexes,
+} from "./config/database.js";
 import { EnvironmentConfigurationError, getEnvironment } from "./config/env.js";
 
 let httpServer: Server | null = null;
@@ -65,6 +71,13 @@ async function startServer(): Promise<void> {
     return;
   }
 
+  await initializeDatabaseIndexes(await getDatabase());
+
+  if (isShuttingDown) {
+    await closeDatabaseConnection().catch(() => undefined);
+    return;
+  }
+
   console.log("Connected to MongoDB.");
 
   const server = app.listen(port, () => {
@@ -97,14 +110,19 @@ async function startServer(): Promise<void> {
 
 registerShutdownHandlers();
 
-startServer().catch((error: unknown) => {
+startServer().catch(async (error: unknown) => {
   process.exitCode = 1;
+
+  await closeDatabaseConnection().catch(() => undefined);
 
   if (isShuttingDown) {
     return;
   }
 
-  if (error instanceof EnvironmentConfigurationError) {
+  if (
+    error instanceof EnvironmentConfigurationError ||
+    error instanceof DatabaseIndexInitializationError
+  ) {
     console.error(error.message);
     return;
   }

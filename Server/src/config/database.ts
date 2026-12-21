@@ -1,4 +1,5 @@
 import { MongoClient, type Db } from "mongodb";
+import { APPROVED_INDEXES } from "./indexes.js";
 import { getEnvironment } from "./env.js";
 
 const DATABASE_NAME = "CaterPro";
@@ -47,6 +48,30 @@ export async function connectToDatabase(): Promise<MongoClient> {
 export async function getDatabase(): Promise<Db> {
   const connectedClient = await connectToDatabase();
   return connectedClient.db(DATABASE_NAME);
+}
+
+export class DatabaseIndexInitializationError extends Error {
+  constructor(collection: string, indexName: string) {
+    super(`Failed to initialize database index ${indexName} on collection ${collection}.`);
+    this.name = "DatabaseIndexInitializationError";
+  }
+}
+
+export async function initializeDatabaseIndexes(database: Db): Promise<void> {
+  for (const definition of APPROVED_INDEXES) {
+    try {
+      await database.collection(definition.collection).createIndex(definition.key, {
+        ...definition.options,
+        name: definition.name,
+      });
+    } catch {
+      // Do not expose driver details; the collection and index names are approved
+      // configuration values and are safe to include in startup diagnostics.
+      throw new DatabaseIndexInitializationError(definition.collection, definition.name);
+    }
+  }
+
+  console.log(`Verified ${APPROVED_INDEXES.length} CaterPro database indexes.`);
 }
 
 export async function closeDatabaseConnection(): Promise<void> {
