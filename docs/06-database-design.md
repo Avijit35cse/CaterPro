@@ -730,7 +730,7 @@ The following indexes are part of the data design. Collection names and index na
 | `packages` | `{ name: "text", description: "text", shortDescription: "text" }` | Text | Backend package search. | FR-PUB-005 |
 | `bookings` | `{ bookingReference: 1 }` | Unique | Stable booking reference lookup. | Technical Recommendation |
 | `bookings` | `{ customerId: 1, createdAt: -1 }` | Non-unique | Customer booking history/dashboard. | FR-CUS-001/004 |
-| `bookings` | `{ managerId: 1, bookingStatus: 1, eventDate: 1 }` | Non-unique | Manager booking/request views. | FR-MGR-007/010 |
+| `bookings` | `{ managerId: 1, bookingStatus: 1, "event.eventDate": 1 }` | Non-unique | Manager booking/request views. | FR-MGR-007/010 |
 | `bookings` | `{ managerId: 1, eventProgress: 1 }` | Non-unique | Manager event management and completed-event queries. | FR-MGR-010/012 |
 | `bookings` | `{ bookingStatus: 1, eventProgress: 1 }` | Non-unique | Status/progress distributions and filters. | FR-ADM-007, FR-ANL-002 |
 | `bookings` | `{ bookingStatus: 1, eventProgress: 1, bookingPaymentOutcome: 1 }` | Non-unique | Completed bookings awaiting payment. | FR-ADM-009 |

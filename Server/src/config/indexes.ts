@@ -74,8 +74,8 @@ export const APPROVED_INDEXES: readonly ApprovedIndexDefinition[] = [
   },
   {
     collection: COLLECTIONS.bookings,
-    name: "bookings_managerId_bookingStatus_eventDate",
-    key: { managerId: 1, bookingStatus: 1, eventDate: 1 },
+    name: "bookings_managerId_bookingStatus_event_eventDate",
+    key: { managerId: 1, bookingStatus: 1, "event.eventDate": 1 },
     options: {},
   },
   {
